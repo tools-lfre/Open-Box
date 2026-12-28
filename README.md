@@ -99,6 +99,8 @@ systemctl status openbox openbox-panel    # Debian / Ubuntu
 
 `sha256sum -c` 输出 `open-box-linux-x64.tar.gz: OK` 即表示镜像资产完整；浏览器能打开 `http://<设备 LAN IP>:3036` 并进入首次密码设置页，即为安装成功。Debian / Ubuntu 上脚本还会从 nodejs.org（不通则用 npmmirror）获取与包内 `meta.json` 同版本的 glibc Node 运行时，这一步不依赖上游仓库。
 
+**本地定制（保留低配设备兼容补丁）**：`install.sh` / `update.sh` 中存储或内存低于建议值时不再直接拒绝，而是醒目提醒并倒计时自动继续（倒计时秒数可用 `OPENBOX_HW_WARN_WAIT=0` 关闭等待）；仍保留「读不到数值」这类环境错误为致命错误。另有环境变量：`OPENBOX_REPO=owner/repo` 覆盖仓库地址、`OPENBOX_CHANNEL=mirror|direct` 指定下载通道、`OPENBOX_TMPDIR` 指定临时目录；完全离线可用 `sh install.sh --file /path/to/open-box-linux-x64.tar.gz`（配合同名 `.sha256`）安装。
+
 **支持的平台与硬件要求**
 
 路由器端（同一份安装包、同一条安装命令，脚本自己识别系统；**最低硬件要求：256 MB 内存、256 MB 可用存储空间**），见[路由器端](#路由器端)：

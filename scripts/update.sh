@@ -54,7 +54,8 @@ set -eu
 # uhttpd / rpcd 读到,LuCI 的 status.js 曾因此变成 600 而 403(GitHub #103 #106 #110)
 umask 022
 
-REPO="tools-lfre/Open-Box"
+# 本地定制:可用 OPENBOX_REPO=owner/repo 指向其它镜像仓库
+REPO="${OPENBOX_REPO:-tools-lfre/Open-Box}"
 INSTALL_ROOT="/opt/open-box"
 # 获取最新升级脚本早于主流程，也需要内置镜像列表，必须先初始化。
 BUILTIN_MIRRORS="
@@ -468,6 +469,34 @@ drain_stdin() {
   while IFS= read -r -t 1 _ds_line 2>/dev/null; do :; done
   return 0
 }
+
+# ---- openbox-hw-warn:start ----
+# 【本地定制】硬件(存储/内存)低于建议值时不再拒绝安装/升级,改为醒目提醒 + 倒计时自动继续。
+# 只保留"读不到数值"这类真正的环境错误为致命错误。
+# 倒计时秒数可用环境变量 OPENBOX_HW_WARN_WAIT 覆盖(0=只提醒不等待)。
+warn_blocking() {
+  _wb_title="$1"; _wb_got="$2"; _wb_want="$3"; _wb_risk="$4"
+  _wb_wait=${OPENBOX_HW_WARN_WAIT:-5}
+  echo "" >&2
+  echo "========================================================" >&2
+  echo "[open-box] 注意:$_wb_title" >&2
+  echo "  检测值:$_wb_got" >&2
+  echo "  建议值:$_wb_want" >&2
+  echo "  风险:$_wb_risk" >&2
+  echo "  继续后若想回退,可运行卸载脚本:" >&2
+  echo "    curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/uninstall.sh | sh -s -- --purge" >&2
+  if [ "$_wb_wait" -gt 0 ] 2>/dev/null; then
+    echo "  ${_wb_wait} 秒后自动继续,按 Ctrl-C 可中止。" >&2
+    _wb_i=0
+    while [ "$_wb_i" -lt "$_wb_wait" ]; do
+      _wb_i=$((_wb_i + 1))
+      sleep 1
+    done
+  fi
+  echo "========================================================" >&2
+  return 0
+}
+# ---- openbox-hw-warn:end ----
 
 die() {
   [ "${CORE_HELPERS_READY:-0}" != "1" ] || restore_core_if_suspended || true
@@ -2209,7 +2238,10 @@ check_storage() {
     ''|*[!0-9]*) die "无法检测可用存储空间(df 命令输出异常)。" ;;
   esac
   if [ "$kb" -lt "$MIN_FREE_KB" ]; then
-    die "可用存储不足:检测到约 $((kb / 1024))MB,升级至少需要 180MB 可用空间。"
+    warn_blocking "安装分区可用空间低于建议值" \
+      "约 $((kb / 1024))MB 可用" \
+      "建议至少 $((MIN_FREE_KB / 1024))MB 可用空间" \
+      "升级需要在安装目录所在分区暂存新版本;空间不足时升级会失败,可设置 OPENBOX_TMPDIR 指向空间更充足的目录。"
   fi
 }
 
@@ -2231,7 +2263,10 @@ check_tmp_space() {
       ;;
   esac
   if [ "$kb" -lt "$MIN_TMP_DOWNLOAD_KB" ]; then
-    die "$tmp_base 可用空间不足(约 $((kb / 1024))MB),下载和暂存升级包可能会失败。请清理 $tmp_base,或设置 OPENBOX_TMPDIR 指向空间更充足的目录后重试。"
+    warn_blocking "$tmp_base 可用空间低于建议值" \
+      "约 $((kb / 1024))MB 可用" \
+      "建议至少 $((MIN_TMP_DOWNLOAD_KB / 1024))MB 可用空间" \
+      "下载和暂存升级包可能会失败;可清理 $tmp_base,或设置 OPENBOX_TMPDIR 指向空间更充足的目录。"
   fi
 }
 

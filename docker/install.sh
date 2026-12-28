@@ -17,7 +17,7 @@ Open-Box Docker 一键安装（新装默认端口 3036）
   --offline 禁止下载；已有配置、数据、端口在重复安装时保留。
 HELP
 }
-REPO=tools-lfre/Open-Box
+REPO="${OPENBOX_REPO:-tools-lfre/Open-Box}"
 BUILTIN_MIRRORS="https://ghfast.top https://gh-proxy.com https://gh.llkk.cc"
 DIR=/opt/open-box-docker NAME=open-box NETWORK=open-box-lan DRIVER=macvlan
 INTERFACE= SUBNET= GATEWAY= LAN_IP= PANEL_PORT= IMAGE= VERSION=latest ARCHIVE= OFFLINE=0

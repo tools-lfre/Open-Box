@@ -27,7 +27,8 @@ set -eu
 # uhttpd / rpcd 读到,LuCI 的 status.js 曾因此变成 600 而 403(GitHub #103 #106 #110)
 umask 022
 
-REPO="tools-lfre/Open-Box"
+# 本地定制:可用 OPENBOX_REPO=owner/repo 指向其它镜像仓库
+REPO="${OPENBOX_REPO:-tools-lfre/Open-Box}"
 INSTALL_ROOT="/opt/open-box"
 # OpenWrt 的 /tmp 通常是 tmpfs，会把下载包直接计入运行内存。
 # 下载临时目录默认放在 /opt 所在的持久化文件系统；需要时可用 OPENBOX_TMPDIR
@@ -200,6 +201,34 @@ die() {
   exit 1
 }
 
+# ---- openbox-hw-warn:start ----
+# 【本地定制】硬件(存储/内存)低于建议值时不再拒绝安装/升级,改为醒目提醒 + 倒计时自动继续。
+# 只保留"读不到数值"这类真正的环境错误为致命错误。
+# 倒计时秒数可用环境变量 OPENBOX_HW_WARN_WAIT 覆盖(0=只提醒不等待)。
+warn_blocking() {
+  _wb_title="$1"; _wb_got="$2"; _wb_want="$3"; _wb_risk="$4"
+  _wb_wait=${OPENBOX_HW_WARN_WAIT:-5}
+  echo "" >&2
+  echo "========================================================" >&2
+  echo "[open-box] 注意:$_wb_title" >&2
+  echo "  检测值:$_wb_got" >&2
+  echo "  建议值:$_wb_want" >&2
+  echo "  风险:$_wb_risk" >&2
+  echo "  继续后若想回退,可运行卸载脚本:" >&2
+  echo "    curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/uninstall.sh | sh -s -- --purge" >&2
+  if [ "$_wb_wait" -gt 0 ] 2>/dev/null; then
+    echo "  ${_wb_wait} 秒后自动继续,按 Ctrl-C 可中止。" >&2
+    _wb_i=0
+    while [ "$_wb_i" -lt "$_wb_wait" ]; do
+      _wb_i=$((_wb_i + 1))
+      sleep 1
+    done
+  fi
+  echo "========================================================" >&2
+  return 0
+}
+# ---- openbox-hw-warn:end ----
+
 usage() {
   cat <<'EOF'
 用法: sh install.sh [--direct | --mirror [前缀] | --file <本地包.tar.gz>] [--port 端口]
@@ -296,6 +325,14 @@ openbox_current_port() {
 # ---- openbox-port-check:end ----
 
 PANEL_PORT=""
+
+# 本地定制:OPENBOX_CHANNEL=mirror|direct 可在不传参时指定下载通道
+if [ "$CHANNEL_SET" = "0" ] && [ -n "${OPENBOX_CHANNEL:-}" ]; then
+  case "$OPENBOX_CHANNEL" in
+    mirror) CHANNEL="mirror"; CHANNEL_SET=1 ;;
+    direct) CHANNEL="direct"; CHANNEL_SET=1 ;;
+  esac
+fi
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -431,7 +468,10 @@ check_storage() {
     ''|*[!0-9]*) die "无法检测可用存储空间(df 命令输出异常)。" ;;
   esac
   if [ "$kb" -lt "$MIN_FREE_KB" ]; then
-    die "可用存储不足:检测到约 $((kb / 1024))MB,Open-Box 至少需要 256MB 可用空间。请清理存储后重试。"
+    warn_blocking "可用存储低于建议值" \
+      "约 $((kb / 1024))MB 可用" \
+      "建议至少 $((MIN_FREE_KB / 1024))MB 可用空间" \
+      "安装包约百余 MB,空间不足时下载/解包可能中途失败;失败不会破坏现有数据。"
   fi
 }
 
@@ -442,7 +482,10 @@ check_memory() {
     ''|*[!0-9]*) die "无法解析 /proc/meminfo 中的内存信息。" ;;
   esac
   if [ "$mem_kb" -lt "$MIN_MEM_KB" ]; then
-    die "内存不足:检测到约 $((mem_kb / 1024))MB,Open-Box 至少需要 256MB 内存。"
+    warn_blocking "内存低于建议值" \
+      "约 $((mem_kb / 1024))MB" \
+      "建议标称内存至少 256MB" \
+      "内存偏小时面板/内核可能运行缓慢或被内核 OOM 杀掉;装完后如不稳定可卸载回退。"
   fi
 }
 
