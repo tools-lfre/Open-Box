@@ -2715,6 +2715,11 @@ set_asset_urls() {
   fi
   SHA_URL="$ASSET_URL.sha256"
 }
+# 本地定制:默认锁定到本镜像已完整镜像的版本,不跟随 Latest;
+# 设 OPENBOX_INSTALL_VERSION=auto 可恢复跟随最新(命令行 --expect 优先级更高)。
+if [ -z "$EXPECT_VERSION" ] && [ -n "${OPENBOX_INSTALL_VERSION:-}" ] && [ "$OPENBOX_INSTALL_VERSION" != "auto" ]; then
+  EXPECT_VERSION="$OPENBOX_INSTALL_VERSION"
+fi
 set_asset_urls
 
 OLD_VERSION=$(sed -n 's/.*"version" *: *"\([^"]*\)".*/\1/p' "$INSTALL_ROOT/meta.json" 2>/dev/null | head -n 1)
