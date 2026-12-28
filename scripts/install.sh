@@ -29,6 +29,9 @@ umask 022
 
 # 本地定制:可用 OPENBOX_REPO=owner/repo 指向其它镜像仓库
 REPO="${OPENBOX_REPO:-tools-lfre/Open-Box}"
+# 本地定制:默认锁定到本镜像已完整镜像的版本,不跟随 Latest;
+# 设 OPENBOX_INSTALL_VERSION=auto 可恢复跟随仓库最新版本。
+OPENBOX_INSTALL_VERSION="${OPENBOX_INSTALL_VERSION:-v0.1.526}"
 INSTALL_ROOT="/opt/open-box"
 # OpenWrt 的 /tmp 通常是 tmpfs，会把下载包直接计入运行内存。
 # 下载临时目录默认放在 /opt 所在的持久化文件系统；需要时可用 OPENBOX_TMPDIR
@@ -471,7 +474,7 @@ check_storage() {
     warn_blocking "可用存储低于建议值" \
       "约 $((kb / 1024))MB 可用" \
       "建议至少 $((MIN_FREE_KB / 1024))MB 可用空间" \
-      "安装包约百余 MB,空间不足时下载/解包可能中途失败;失败不会破坏现有数据。"
+      "v0.1.526 arm64 包压缩约 53MB、解压约 134MB;空间不足时下载会在约 40MB 处报 curl (23) 或解包报 No space left on device。请先扩容 /opt(如 extroot 或挂载 U 盘/TF 卡),并把 OPENBOX_TMPDIR 指向有空间的目录;失败不会破坏现有数据。"
   fi
 }
 
@@ -1254,6 +1257,8 @@ resolve_router_release_tag() {
 # ---- openbox-router-release:end ----
 LATEST_URL="https://github.com/$REPO/releases/latest"
 resolve_latest_tag_now() {
+  # 本地定制:auto 表示跟随 Latest,解除默认版本锁定
+  [ "${OPENBOX_INSTALL_VERSION:-}" = "auto" ] && OPENBOX_INSTALL_VERSION=""
   # 指定装哪个版本(发布前验收时装还没公开的那个,见 scripts/release-verify/):不探,直接用
   if [ -n "${OPENBOX_INSTALL_VERSION:-}" ]; then
     case "$OPENBOX_INSTALL_VERSION" in
@@ -1628,6 +1633,15 @@ download_asset() {
 # ---------- 下载或校验本地包(此时仍未触碰安装目录) ----------
 # 目录放在安装根目录的同一持久化分区，避免把 106MB 压缩包塞进 /tmp tmpfs。
 ensure_tmp_parent
+# 本地定制:下载前给出明确的容量诊断,避免把 53MB 包下载到只剩 39MB 的分区里
+# 才在 ~40MB 处报难以理解的 curl (23)。仅提醒,不阻断(与硬件限制取消策略一致)。
+_space_tmp=$(df -Pk "$TMP_PARENT" 2>/dev/null | awk 'END { print $4 }')
+_space_opt=$(df -Pk "$(dirname -- "$INSTALL_ROOT")" 2>/dev/null | awk 'END { print $4 }')
+case "$_space_tmp" in ''|*[!0-9]*) _space_tmp=999999 ;; esac
+case "$_space_opt" in ''|*[!0-9]*) _space_opt=999999 ;; esac
+if [ "$_space_tmp" -lt 60000 ] || [ "$_space_opt" -lt 140000 ]; then
+  warn "容量预警:临时目录 $TMP_PARENT 约 $(($_space_tmp / 1024))MB 可用,安装分区 $(dirname -- "$INSTALL_ROOT") 约 $(($_space_opt / 1024))MB 可用;v0.1.526 需下载约 53MB、解压约 134MB。空间不足将在下载末尾报 curl (23) 或解包失败。建议扩容 /opt 或挂载外部存储,并设置 OPENBOX_TMPDIR=<外部存储目录>。"
+fi
 TMP_DL=$(make_tmp_dir "$TMP_PARENT/.open-box-install") || die "无法在 $TMP_PARENT 下创建临时目录。"
 trap cleanup_install_dl EXIT
 trap 'exit 130' INT
@@ -1958,7 +1972,6 @@ fi
 # procd 服务的返回码不总是可靠(见 openwrt/initd/openbox 注释),这里不把非零当作
 # 致命错误处理,只提醒用户自行确认面板是否可访问。
 "$PANEL_SVC" start || warn "面板启动命令返回了非零状态,请稍后访问面板地址确认;如不可用${RETRY_HINT}。"
-openbox_mirror_fixup
 
 # ---- openbox-mirror-fixup:start ----
 # 发行包内的命令行工具/update.sh/LuCI 视图仍写着上游仓库地址;解包后把本机这些
@@ -1990,6 +2003,8 @@ openbox_mirror_fixup() {
   return 0
 }
 # ---- openbox-mirror-fixup:end ----
+# 本地定制:修正调用顺序(必须先定义再调用,否则 BusyBox ash 报 command not found 且本机修正不执行)
+openbox_mirror_fixup
 
 # ---------- 完成 ----------
 # 文件和服务都铺好了:之后再出什么事都不撤(面板没起来只是提示,见上)
