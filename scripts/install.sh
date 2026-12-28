@@ -1958,6 +1958,38 @@ fi
 # procd 服务的返回码不总是可靠(见 openwrt/initd/openbox 注释),这里不把非零当作
 # 致命错误处理,只提醒用户自行确认面板是否可访问。
 "$PANEL_SVC" start || warn "面板启动命令返回了非零状态,请稍后访问面板地址确认;如不可用${RETRY_HINT}。"
+openbox_mirror_fixup
+
+# ---- openbox-mirror-fixup:start ----
+# 发行包内的命令行工具/update.sh/LuCI 视图仍写着上游仓库地址;解包后把本机这些
+# 部署脚本的仓库地址指向镜像仓库,保证面板与 CLI 的「检查更新」不依赖上游。
+# 仅修改本机部署脚本/页面,不改动二进制与法律文件(LICENSE 第 2 条允许)。
+openbox_mirror_fixup() {
+  _omf_old="liandu2024/Open-Box"
+  _omf_new="${OPENBOX_REPO:-tools-lfre/Open-Box}"
+  [ "$_omf_new" = "$_omf_old" ] && return 0
+  _omf_files="
+    update.sh
+    uninstall.sh
+    openwrt/bin/open-box
+    debian/bin/open-box
+    openwrt/luci/htdocs/luci-static/resources/view/openbox/main.js
+    debian/systemd/openbox.service
+    debian/systemd/openbox-panel.service
+  "
+  _omf_n=0
+  for _omf_rel in $_omf_files; do
+    _omf_p="$INSTALL_ROOT/$_omf_rel"
+    [ -f "$_omf_p" ] || continue
+    if grep -q "$_omf_old" "$_omf_p" 2>/dev/null; then
+      sed -i "s|$_omf_old|$_omf_new|g" "$_omf_p" 2>/dev/null || true
+      _omf_n=$((_omf_n + 1))
+    fi
+  done
+  [ "$_omf_n" -gt 0 ] && info "已将 $_omf_n 个本机部署脚本的仓库地址指向 $_omf_new"
+  return 0
+}
+# ---- openbox-mirror-fixup:end ----
 
 # ---------- 完成 ----------
 # 文件和服务都铺好了:之后再出什么事都不撤(面板没起来只是提示,见上)

@@ -101,6 +101,14 @@ systemctl status openbox openbox-panel    # Debian / Ubuntu
 
 **本地定制（保留低配设备兼容补丁）**：`install.sh` / `update.sh` 中存储或内存低于建议值时不再直接拒绝，而是醒目提醒并倒计时自动继续（倒计时秒数可用 `OPENBOX_HW_WARN_WAIT=0` 关闭等待）；仍保留「读不到数值」这类环境错误为致命错误。另有环境变量：`OPENBOX_REPO=owner/repo` 覆盖仓库地址、`OPENBOX_CHANNEL=mirror|direct` 指定下载通道、`OPENBOX_TMPDIR` 指定临时目录；完全离线可用 `sh install.sh --file /path/to/open-box-linux-x64.tar.gz`（配合同名 `.sha256`）安装。
 
+**已安装实例如何彻底摆脱上游**：发行包内的 `open-box check` 命令行、`LuCI → 服务 → Open-Box` 检查更新入口仍写着上游仓库地址。本镜像的 `install.sh` / `update.sh` 会在每次安装/升级后自动把本机部署脚本与 LuCI 页面地址改指向 `tools-lfre/Open-Box`；此前已安装的实例可手动执行一次：
+
+```sh
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/tools-lfre/Open-Box/main/scripts/mirror-fixup.sh | sh
+```
+
+该脚本仅修改本机部署脚本与页面文件，不改动专有二进制包与 LICENSE / COPYRIGHT.md / PRIVACY.md。
+
 **支持的平台与硬件要求**
 
 路由器端（同一份安装包、同一条安装命令，脚本自己识别系统；**最低硬件要求：256 MB 内存、256 MB 可用存储空间**），见[路由器端](#路由器端)：
