@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 ROOT=/opt/open-box
-export OPENBOX_PLATFORM=container OPENBOX_ROOT="$ROOT" OPENSSL_CONF=/dev/null
-export LD_LIBRARY_PATH="$ROOT/node/lib" ZASHBOARD_DB_PATH="$ROOT/data/openbox.sqlite"
+export OPENBOX_PLATFORM=container OPENBOX_ROOT="$ROOT"
+export ZASHBOARD_DB_PATH="$ROOT/data/openbox.sqlite"
 export HOST=0.0.0.0
 . "$ROOT/docker/bin/panel-port"
 . "$ROOT/docker/bin/panel-env"
@@ -14,13 +14,14 @@ rm -f /tmp/openbox-core.pid /tmp/openbox-supervisor.pid /tmp/openbox-panel.pid
 for scope in all default eth0; do
  [ "$(cat "/proc/sys/net/ipv4/conf/$scope/send_redirects")" = 0 ] || { echo "Set send_redirects=0 ($scope) in Compose" >&2; exit 1; }
 done
-# 独立容器网卡的同口转发做伪装，避免旁路由直连回程绕过容器。
+# 独立容器网卡的转发做伪装，避免旁路由直连回程绕过容器；排除 openbox-tun，
+# 防止代理回写给局域网终端的 Full Cone / STUN / WebRTC 异源新入向 UDP 源 IP 被改写为容器 IP。
 if [ "${OPENBOX_MASQUERADE:-1}" = 1 ]; then
  if ! nft -f - <<'NFT'
 table ip openbox_docker {
  chain postrouting {
   type nat hook postrouting priority srcnat; policy accept;
-  meta iif != 0 oifname "eth0" masquerade
+  meta iif != 0 iifname != "openbox-tun" oifname "eth0" masquerade
  }
 }
 NFT
@@ -48,11 +49,29 @@ shutdown() {
  exit 0
 }
 trap shutdown TERM INT
+legacy_geodata_config() {
+ [ -f "$ROOT/panel/server/resources/geodata/geodata.tar.gz" ] \
+  && [ -s "$ROOT/etc/config.json" ] \
+  && grep -qF 'panel/server/resources/geodata/' "$ROOT/etc/config.json" 2>/dev/null
+}
+redeploy_kernel() {
+ redeploy_output=$(GOMEMLIMIT="${OPENBOX_PANEL_GOMEMLIMIT}" GOGC="${OPENBOX_PANEL_GOGC}" "$ROOT/bin/openbox-panel" deploy 2>&1) || {
+  echo "Kernel autostart rebuild failed: $redeploy_output" >&2
+  return 1
+ }
+ return 0
+}
 if "$ROOT/docker/bin/openbox-ctl" enabled; then
- "$ROOT/docker/bin/openbox-ctl" start || echo 'Kernel autostart failed; use panel to repair configuration' >&2
+ if legacy_geodata_config; then
+  echo 'Migrating legacy geodata paths in router config before kernel start' >&2
+  redeploy_kernel || echo 'Kernel autostart failed; use panel to repair configuration' >&2
+ elif ! "$ROOT/docker/bin/openbox-ctl" start; then
+  echo 'Kernel autostart failed; attempting to rebuild configuration' >&2
+  redeploy_kernel || echo 'Kernel autostart failed; use panel to repair configuration' >&2
+ fi
 fi
 while :; do
- "$ROOT/node/bin/node" "--max-old-space-size=$OPENBOX_PANEL_HEAP_MB" "$ROOT/panel/server/index.mjs" &
+ GOMEMLIMIT="${OPENBOX_PANEL_GOMEMLIMIT}" GOGC="${OPENBOX_PANEL_GOGC}" "$ROOT/bin/openbox-panel" serve &
  panel_pid=$!
  printf '%s\n' "$panel_pid" > /tmp/openbox-panel.pid
  wait "$panel_pid" || true
