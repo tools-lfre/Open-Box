@@ -21,6 +21,11 @@ set -eu
 trap '' PIPE
 
 INSTALL_ROOT="/opt/open-box"
+# 3_6_0-v6 低存储专用安装(install-low-storage.sh)额外创建的持久目录与开机恢复 init;
+# 普通安装没有这两个路径,但低存储安装的全部 32MB 离线包就留在 /overlay/open-box-low,
+# 只删 /opt/open-box 会让 /overlay 白占 32MB 且重启时又被 openbox-ramrestore 解回内存盘。
+LOW_PERSIST_DIR="/overlay/open-box-low"
+LOW_RESTORE_INIT="/etc/init.d/openbox-ramrestore"
 # 进度文件:LuCI 页面轮询它看卸载走到哪一步(和 update.sh 的 openbox-update.status 同一套写法)。
 # stage 取值:starting / stopping / firewall / files / removing / done / failed
 STATUS_PATH="${TMPDIR:-/tmp}/openbox-uninstall.status"
@@ -300,7 +305,9 @@ usage() {
   cat <<'EOF'
 用法: sh uninstall.sh [--purge] [--detach]
 
-  --purge     同时删除 /opt/open-box/data(数据库、订阅、规则集等)。默认保留。
+  --purge     同时删除 /opt/open-box/data、低存储离线包与 /overlay/open-box-low/data。默认保留。
+              3_6_0-v6 低存储安装额外残留的 /etc/init.d/openbox-ramrestore 与
+              /overlay/open-box-low/*.tar.gz(.sha256) 无论是否 --purge 都会清理。
   --detach    交给后台进程执行,自己立即返回;进度写进
               /tmp/openbox-uninstall.status,输出写进同名 .log。
   -h, --help  显示本帮助
@@ -385,8 +392,8 @@ ENV_REPORT_ON=1
 check_root
 detect_platform
 
-if [ ! -e "$INSTALL_ROOT" ]; then
-  info "未检测到 Open-Box 安装($INSTALL_ROOT 不存在),无需卸载。"
+if [ ! -e "$INSTALL_ROOT" ] && [ ! -e "$LOW_PERSIST_DIR" ] && [ ! -e "$LOW_RESTORE_INIT" ]; then
+  info "未检测到 Open-Box 安装($INSTALL_ROOT、$LOW_PERSIST_DIR 均不存在),无需卸载。"
   exit 0
 fi
 
@@ -524,7 +531,7 @@ rm -rf /tmp/luci-*cache* 2>/dev/null || true
 # 才知道;所以直接尝试重定向,并且必须放在 if 的测试位置上,这样即使打开失败,
 # set -e 也不会把整个脚本杀掉(杀掉的话就会停在"服务已停、文件已删,但数据目录
 # 还没处理"的半吊子状态)。
-if [ "$PURGE" -eq 0 ] && [ "${OPENBOX_FROM_OPKG:-0}" != "1" ] && [ -e "$INSTALL_ROOT/data" ]; then
+if [ "$PURGE" -eq 0 ] && [ "${OPENBOX_FROM_OPKG:-0}" != "1" ] && [ "${OPENBOX_UNINSTALL_NO_PROMPT:-0}" != "1" ] && [ -e "$INSTALL_ROOT/data" ]; then
   if printf '是否保留 %s/data(数据库、订阅、规则集等)?[Y/n] ' "$INSTALL_ROOT" > /dev/tty 2>/dev/null; then
     if read -r ans < /dev/tty 2>/dev/null; then
       case "$ans" in
@@ -560,6 +567,52 @@ else
   echo ""
   echo "Open-Box 已卸载,数据保留在 $INSTALL_ROOT/data。"
   echo "如需完全删除,请重新执行: sh uninstall.sh --purge"
+fi
+
+# ---------- 3_6_0-v6 低存储安装残留:开机恢复 init 与 /overlay/open-box-low ----------
+# install-low-storage.sh 把离线包(.tar.gz + .sha256)和 data/ 放在 $LOW_PERSIST_DIR,
+# 并创建 $LOW_RESTORE_INIT 做开机离线恢复;这两处不在 /opt/open-box 下,必须单独清理,
+# 否则卸载后 /overlay 仍被 32MB 离线包占满,重启时还会被恢复脚本重新解包。
+if [ -e "$LOW_RESTORE_INIT" ] || [ -e "$LOW_PERSIST_DIR" ]; then
+  info "清理 3_6_0-v6 低存储残留($LOW_RESTORE_INIT、$LOW_PERSIST_DIR)..."
+  if [ -x "$LOW_RESTORE_INIT" ]; then
+    "$LOW_RESTORE_INIT" stop >/dev/null 2>&1 || true
+    "$LOW_RESTORE_INIT" disable >/dev/null 2>&1 || true
+  fi
+  rm -f "$LOW_RESTORE_INIT" /etc/rc.d/?*openbox-ramrestore 2>/dev/null || true
+  if [ -e "$LOW_PERSIST_DIR" ]; then
+    if [ "$PURGE" -eq 1 ]; then
+      safe_rm_rf "$LOW_PERSIST_DIR"
+    else
+      # 默认保留 data/(数据库、订阅、规则集),只删离线包与校验文件
+      for _low_entry in "$LOW_PERSIST_DIR"/*; do
+        [ -e "$_low_entry" ] || continue
+        [ "$(basename -- "$_low_entry")" = "data" ] && continue
+        safe_rm_rf "$_low_entry"
+      done
+      for _low_entry in "$LOW_PERSIST_DIR"/.open-box-*; do
+        [ -e "$_low_entry" ] || continue
+        safe_rm_rf "$_low_entry"
+      done
+    fi
+  fi
+  # /opt/open-box 是指向 /tmp/open-box 的软链,/tmp/open-box/data 又软链回
+  # $LOW_PERSIST_DIR/data:只删软链本身,绝不跟随软链删除持久化配置。
+  if [ -L "$INSTALL_ROOT" ]; then
+    rm -f -- "$INSTALL_ROOT"
+  fi
+  if [ -L /tmp/open-box/data ]; then
+    rm -f -- /tmp/open-box/data
+  fi
+  if [ -L /tmp/open-box ]; then
+    rm -f -- /tmp/open-box
+  elif [ -d /tmp/open-box ]; then
+    safe_rm_rf /tmp/open-box
+  fi
+  rm -f /tmp/open-box-install.sh 2>/dev/null || true
+  if [ "$PURGE" -eq 0 ]; then
+    echo "低存储版数据保留在 $LOW_PERSIST_DIR/data;完全清除请执行: sh uninstall.sh --purge"
+  fi
 fi
 
 # 安装/升级在断电或 OOM-kill 时可能来不及执行 EXIT trap，清理安装目录旁边留下的
